@@ -245,6 +245,63 @@
             box-shadow: 0 4px 12px rgba(0,0,0,0.2);
         }
         
+        .completion-button {
+            display: flex;
+            justify-content: center;
+            margin: 15px 0;
+        }
+        .complete-btn {
+            background: #007bff;
+            color: white;
+            border: none;
+            padding: 12px 24px;
+            border-radius: 25px;
+            cursor: pointer;
+            font-weight: 500;
+            transition: all 0.3s;
+            font-size: 0.95rem;
+        }
+        .complete-btn:hover {
+            background: #0056b3;
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(0,123,255,0.3);
+        }
+        
+        .reason-buttons {
+            display: flex;
+            gap: 10px;
+            margin: 10px 0;
+            justify-content: center;
+            flex-wrap: wrap;
+        }
+        .reason-btn {
+            padding: 12px 24px;
+            border: none;
+            border-radius: 25px;
+            cursor: pointer;
+            font-weight: 500;
+            transition: all 0.3s;
+            font-size: 0.95rem;
+        }
+        .budget-btn {
+            background: #dc3545;
+            color: white;
+        }
+        .budget-btn:hover {
+            background: #c82333;
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(220,53,69,0.3);
+        }
+        .update-btn {
+            background: #28a745;
+            color: white;
+        }
+        .update-btn:hover {
+            background: #218838;
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(40,167,69,0.3);
+        }
+        
         .chat-messages::-webkit-scrollbar {
             width: 6px;
         }
@@ -467,9 +524,17 @@
                 if (response.ok) {
                     addMessage(data.response, 'bot');
                     
+                    // Show completion button if requirements are being gathered
+                    if (data.show_completion_button) {
+                        addCompletionButton();
+                    }
+                    
                     if (data.requires_agreement) {
                         disableInput();
                         addAgreementButtons();
+                    } else if (data.requires_reason) {
+                        disableInput();
+                        addReasonButtons();
                     } else if (data.input_locked) {
                         disableInput();
                     } else {
@@ -494,12 +559,78 @@
             }
         }
 
+        function addCompletionButton() {
+            const buttonContainer = document.createElement('div');
+            buttonContainer.className = 'completion-button';
+            buttonContainer.innerHTML = `
+                <button class="complete-btn" onclick="completeRequirements()">✅ Complete Requirements & Get Estimate</button>
+            `;
+            chatMessages.appendChild(buttonContainer);
+            chatMessages.scrollTop = chatMessages.scrollHeight;
+        }
+
+        async function completeRequirements() {
+            addMessage("Requirements completed - ready for estimate", 'user');
+            
+            const buttons = document.querySelector('.completion-button');
+            if (buttons) buttons.remove();
+            
+            setTyping(true);
+            showTypingIndicator();
+            
+            try {
+                const response = await fetch('/complete-requirements', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    }
+                });
+                
+                const data = await response.json();
+                hideTypingIndicator();
+                
+                if (response.ok) {
+                    addMessage(data.response, 'bot');
+                    
+                    if (data.requires_agreement) {
+                        disableInput();
+                        addAgreementButtons();
+                    } else if (data.input_locked) {
+                        disableInput();
+                    } else {
+                        enableInput();
+                    }
+                } else {
+                    addMessage(data.error || 'Sorry, there was an error processing your requirements.', 'bot');
+                    enableInput();
+                }
+            } catch (error) {
+                console.error('Error:', error);
+                hideTypingIndicator();
+                addMessage('Sorry, there was an error processing your requirements.', 'bot');
+                enableInput();
+            } finally {
+                setTyping(false);
+            }
+        }
+
         function addAgreementButtons() {
             const buttonContainer = document.createElement('div');
             buttonContainer.className = 'agreement-buttons';
             buttonContainer.innerHTML = `
                 <button class="agreement-btn agree-btn" onclick="handleAgreement('yes')">✅ Yes, I agree with the estimate</button>
                 <button class="agreement-btn disagree-btn" onclick="handleAgreement('no')">❌ No, I need some changes</button>
+            `;
+            chatMessages.appendChild(buttonContainer);
+            chatMessages.scrollTop = chatMessages.scrollHeight;
+        }
+
+        function addReasonButtons() {
+            const buttonContainer = document.createElement('div');
+            buttonContainer.className = 'reason-buttons';
+            buttonContainer.innerHTML = `
+                <button class="reason-btn budget-btn" onclick="handleDisagreementReason('budget')">💰 Budget Issue</button>
+                <button class="reason-btn update-btn" onclick="handleDisagreementReason('requirements')">📝 Update Requirements</button>
             `;
             chatMessages.appendChild(buttonContainer);
             chatMessages.scrollTop = chatMessages.scrollHeight;
@@ -530,18 +661,60 @@
                 if (apiResponse.ok) {
                     addMessage(data.response, 'bot');
                     
+                    if (data.requires_reason) {
+                        disableInput();
+                        addReasonButtons();
+                    } else if (data.input_locked) {
+                        disableInput();
+                    } else {
+                        enableInput();
+                    }
+                } else {
+                    addMessage('Sorry, there was an error processing your response.', 'bot');
+                    enableInput();
+                }
+            } catch (error) {
+                console.error('Error:', error);
+                hideTypingIndicator();
+                addMessage('Sorry, there was an error processing your response.', 'bot');
+                enableInput();
+            } finally {
+                setTyping(false);
+            }
+        }
+
+        async function handleDisagreementReason(reason) {
+            const message = reason === 'budget' ? 'Budget issue' : 'Update requirements';
+            addMessage(message, 'user');
+            
+            const buttons = document.querySelector('.reason-buttons');
+            if (buttons) buttons.remove();
+            
+            setTyping(true);
+            showTypingIndicator();
+            
+            try {
+                const response = await fetch('/disagreement-reason', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({ reason: reason })
+                });
+                
+                const data = await response.json();
+                hideTypingIndicator();
+                
+                if (response.ok) {
+                    addMessage(data.response, 'bot');
+                    
                     if (data.input_locked) {
                         disableInput();
                     } else {
                         enableInput();
                     }
-                    
-                    if (data.escalation) {
-                        addMessage('A human sales agent will contact you shortly. Thank you for considering ColPR Software Consultants!', 'bot');
-                        disableInput();
-                    }
                 } else {
-                    addMessage('Sorry, there was an error processing your response.', 'bot');
+                    addMessage(data.error || 'Sorry, there was an error processing your response.', 'bot');
                     enableInput();
                 }
             } catch (error) {

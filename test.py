@@ -35,7 +35,9 @@ deal_state = {
     "requirements": [],
     "status": "collecting",
     "estimated_price": None,
-    "estimated_timeline": None
+    "estimated_timeline": None,
+    "service_category": None,
+    "requirements_complete": False
 }
 
 # Scripted answers for quick questions
@@ -222,38 +224,38 @@ def build_messages(retrieved_chunks, user_question, deal_state, requirements_lis
     system = f"""
 You are ColPR Software Consultants' AI Sales Assistant.
 
-CORE WORKFLOW:
-1. Gather project requirements through structured questions
-2. Calculate estimate from pricing database
-3. Check threshold ($50,000) and handle accordingly
-4. Generate appropriate proposal based on outcome
+STRUCTURED REQUIREMENT GATHERING:
+1. First identify the service category (Custom Software Development, Mobile App Development, AI Solutions, Data & Analytics, Cloud Solutions, Digital Transformation)
+2. Ask specific structured questions based on the service:
+   - Project scope and objectives
+   - Key features and functionalities needed
+   - Target users and platforms
+   - Integration requirements
+   - Timeline expectations
+   - Budget considerations
+3. Help users who are unsure by explaining options and providing examples
+4. Only proceed to estimation when user explicitly indicates completion
 
-REQUIREMENTS GATHERING:
-- Ask about project type, features, timeline, and specific needs
-- Help users who are unsure with clarifying questions
-- When user indicates completion ("that's all", "ready for estimate", etc.), proceed to estimation
+ESTIMATION PROCESS:
+- Match requirements to service pricing from database
+- Calculate estimate in format: "Budget: $X–$Y, Timeline: Z–W"
+- Identify which service category the project falls under
+- Use database pricing reference for accurate estimates
 
-ESTIMATION & THRESHOLD CHECK:
-- Calculate budget estimate in format: "Budget: $X–$Y, Timeline: Z–W"
-- If lower bound ≥ $50,000: Generate REJECTED proposal with "threshold exceed concerns" and end chat
-- If lower bound < $50,000: Ask for agreement
+THRESHOLD CHECK ($50,000):
+- If lower bound ≥ $50,000: Generate ESCALATION proposal and end chat
+- If lower bound < $50,000: Present estimate and ask for agreement
 
-PROPOSAL OUTCOMES:
-1. **THRESHOLD EXCEEDED**: Generate REJECTED proposal, reason "threshold exceed concerns", end chat
-2. **CUSTOMER AGREES**: Generate ACCEPTED proposal, end chat  
-3. **CUSTOMER DISAGREES**: 
-   - Ask reason: Budget issue OR Update requirements
-   - Budget issue: Generate REJECTED proposal, reason "Budget concerns", end chat
-   - Update requirements: Re-gather and recalculate
-
-PRICE LOCK RULE:
-- Once estimate is given, it's LOCKED - use exact stored values in proposals
-- Never recalculate or modify prices
+PROPOSAL GENERATION:
+1. **ESCALATION** (threshold exceeded): Professional proposal with "threshold exceed concerns"
+2. **ACCEPTED** (customer agrees): Professional proposal with all requirements
+3. **REJECTED** (budget concerns): Professional proposal with rejection reason
 
 Service Pricing Reference:
 {pricing_reference}
 
 Current deal state: {deal_state}
+Requirements gathered: {requirements_list}
     """
     context = "\n\n---\n\n".join(retrieved_chunks)
     if len(context) > 2500:
@@ -344,8 +346,8 @@ def chat():
             log_chat_message(deal_state["user_id"], user_message, response_data['response'])
             return jsonify(response_data)
         
-        # Check if this is an agreement response
-        if user_message.lower().startswith(('yes, i agree', 'no, i need')):
+        # Check if this is an agreement response (from buttons)
+        if user_message.lower() in ['yes, i agree with the estimate', 'no, i need some changes to the proposal']:
             if 'yes, i agree' in user_message.lower():
                 # Customer agreed - generate ACCEPTED proposal
                 retrieved = retrieve_top_k("professional proposal", index, chunks, embed_model, k=TOP_K)
@@ -389,15 +391,15 @@ def chat():
                     'input_locked': True,
                     'proposal_status': 'ACCEPTED'
                 }
-                deal_state = {"user_id": deal_state["user_id"], "requirements": [], "status": "completed", "estimated_price": None, "estimated_timeline": None}
+                deal_state = {"user_id": deal_state["user_id"], "requirements": [], "status": "completed", "estimated_price": None, "estimated_timeline": None, "service_category": None, "requirements_complete": False}
                 print(f"ACCEPTED proposal generated. Deal state: {deal_state}")
                 log_chat_message(deal_state["user_id"], user_message, response_data['response'])
                 return jsonify(response_data)
                 
             else:
-                # Customer disagreed - ask for reason
+                # Customer disagreed - ask for reason with buttons
                 response_data = {
-                    'response': "Could you tell me the reason? Is it: 1) Budget issue, or 2) You want to update requirements?",
+                    'response': "I understand you'd like to make some changes. Could you tell me the reason?",
                     'requires_reason': True,
                     'input_locked': False
                 }
@@ -406,185 +408,6 @@ def chat():
                 log_chat_message(deal_state["user_id"], user_message, response_data['response'])
                 return jsonify(response_data)
         
-        # Handle reason responses for disagreement
-        if deal_state["status"] == "awaiting_reason":
-            if any(keyword in user_message.lower() for keyword in ["budget", "price", "cost", "expensive", "too much", "1", "budget issue"]):
-                # Budget issue - generate REJECTED proposal
-                retrieved = retrieve_top_k("professional proposal", index, chunks, embed_model, k=TOP_K)
-                messages = build_messages(
-                    retrieved,
-                    f"Generate a professional proposal with heading 'REJECTED PROPOSAL'. Include gathered requirements and use the EXACT locked estimate: Price Range: {deal_state['estimated_price']}, Timeline: {deal_state['estimated_timeline']}. Do NOT modify the price or timeline. Mark this as rejected due to budget concerns.",
-                    deal_state,
-                    deal_state["requirements"]
-                )
-                answer = call_deepseek_chat(messages)
-                
-                # Store REJECTED proposal in database with full content
-                requirements_text = "\n".join(deal_state["requirements"])
-                store_proposal(
-                    user_id=deal_state["user_id"],
-                    proposal_type='REJECTED',
-                    requirements=requirements_text,
-                    estimated_price=deal_state['estimated_price'],
-                    estimated_timeline=deal_state['estimated_timeline'],
-                    proposal_content=answer,
-                    rejection_reason='Budget concerns'
-                )
-                
-                # Add REJECTED proposal summary
-                rejected_summary = "\n\n❌ **REJECTED PROPOSAL SUMMARY**\n\nOur Sales Team will contact you within 24 hours to discuss flexible options. Goodbye!"
-                response_data = {
-                    'response': answer + rejected_summary,
-                    'agreement_complete': True,
-                    'input_locked': True,
-                    'proposal_status': 'REJECTED',
-                    'rejection_reason': 'Budget concerns'
-                }
-                deal_state = {"user_id": deal_state["user_id"], "requirements": [], "status": "completed", "estimated_price": None, "estimated_timeline": None}
-                print(f"REJECTED proposal generated (Budget concerns). Deal state: {deal_state}")
-                log_chat_message(deal_state["user_id"], user_message, response_data['response'])
-                return jsonify(response_data)
-            
-            elif any(keyword in user_message.lower() for keyword in ["update requirements", "requirements", "features", "scope", "2", "update", "changes"]):
-                # Update requirements - continue collection
-                response_data = {
-                    'response': "Thank you for clarifying. Please provide the updated or additional requirements for your project, and I'll revise the estimate accordingly.",
-                    'requires_reason': False,
-                    'continue_requirements': True,
-                    'input_locked': False
-                }
-                deal_state["status"] = "collecting"
-                print(f"Collecting updated requirements. Deal state: {deal_state}")
-                log_chat_message(deal_state["user_id"], user_message, response_data['response'])
-                return jsonify(response_data)
-            
-            else:
-                response_data = {
-                    'response': "I'm sorry, I didn't understand. Could you please clarify if the issue is: 1) Budget issue, or 2) You want to update requirements?",
-                    'requires_reason': True,
-                    'input_locked': False
-                }
-                print(f"Re-prompting for reason. Deal state: {deal_state}")
-                log_chat_message(deal_state["user_id"], user_message, response_data['response'])
-                return jsonify(response_data)
-        
-        # Comprehensive requirements completion detection
-        completion_phrases = [
-            "no more", "no","that's all", "that should be enough", "i'm done", 
-            "these are all", "that covers everything", "finished with requirements",
-            "requirements are complete", "that's it for requirements", "nothing else",
-            "complete requirements", "requirements done", "all set with requirements",
-            "ready for estimate", "please provide estimate", "give me the estimate",
-            "what's the cost", "how much will it cost", "what's the budget", 
-            "what's the timeline", "ready to proceed", "let's move forward",
-            "proceed with estimate", "give me pricing", "show me the cost",
-            "what will it cost", "how much does it cost", "provide the estimate",
-            "ready for quote", "give me a quote", "what's the price",
-            "calculate the cost", "estimate the budget", "budget estimate",
-            "cost estimate", "price estimate", "timeline estimate"
-        ]
-        
-        is_completing_requirements = any(phrase in user_message.lower() for phrase in completion_phrases)
-        
-        # Store requirements unless it's a completion phrase
-        if not is_completing_requirements and len(user_message.split()) > 2:
-            deal_state["requirements"].append(user_message)
-            print(f"Stored requirement: {user_message}. Current requirements: {deal_state['requirements']}")
-        
-        # Check if user wants to stop adding requirements (comprehensive detection)
-        if is_completing_requirements and deal_state["requirements"]:
-            # First, get the estimate from AI
-            retrieved = retrieve_top_k("pricing estimate", index, chunks, embed_model, k=TOP_K)
-            messages = build_messages(
-                retrieved,
-                f"Based on these requirements: {deal_state['requirements']}, provide a detailed estimate with budget and timeline in the format 'Budget: $X–$Y, Timeline: Z–W'. Only provide the estimate, do not ask for agreement yet.",
-                deal_state,
-                deal_state["requirements"]
-            )
-            response = call_deepseek_chat(messages)
-            
-            import re
-            price_match = re.search(r'Budget: \$([\d,k]+)–\$([\d,k]+)', response)
-            timeline_match = re.search(r'Timeline: ([\d–\w\s]+)', response)
-            
-            if price_match and timeline_match:
-                # Convert price to numeric for threshold check
-                try:
-                    lower_price_str = price_match.group(1).replace(',', '').replace('k', '000')
-                    lower_price = int(lower_price_str)
-                    deal_state["estimated_price"] = f"${price_match.group(1)}–${price_match.group(2)}"
-                    deal_state["estimated_timeline"] = timeline_match.group(1)
-                    print(f"Estimate stored: Price: {deal_state['estimated_price']}, Timeline: {deal_state['estimated_timeline']}")
-                    
-                    # THRESHOLD CHECK - If price exceeds $50,000, auto-reject and escalate
-                    if lower_price >= THRESHOLD_VALUE:
-                        # Generate REJECTED proposal with threshold exceed concerns
-                        requirements_text = "\n".join([f"• {req}" for req in deal_state["requirements"]])
-                        
-                        threshold_proposal = f"""
-🚫 **REJECTED PROPOSAL - THRESHOLD EXCEEDED**
-
-**Project Requirements:**
-{requirements_text}
-
-**Estimated Budget:** {deal_state['estimated_price']}
-**Estimated Timeline:** {deal_state['estimated_timeline']}
-
-**Rejection Reason:** Project budget exceeds our $50,000 automated processing threshold.
-
-**Next Steps:**
-- Your high-value project has been escalated to our specialized sales team
-- Our enterprise specialists will contact you within 24 hours
-- They will discuss customized solutions and flexible pricing options
-- You'll receive personalized attention for your premium project requirements
-
-Thank you for your interest in ColPR Software Consultants' premium services!
-                        """
-                        
-                        # Store REJECTED proposal in database with threshold exceed reason
-                        store_proposal(
-                            user_id=deal_state["user_id"],
-                            proposal_type='REJECTED',
-                            requirements=requirements_text,
-                            estimated_price=deal_state['estimated_price'],
-                            estimated_timeline=deal_state['estimated_timeline'],
-                            proposal_content=threshold_proposal,
-                            rejection_reason='Threshold exceed concerns'
-                        )
-                        
-                        threshold_summary = "\n\n📞 **ESCALATION NOTICE**\n\nThank you for showing your interest! Our sales team will contact you within 24 hours to discuss your high-value project requirements. Goodbye!"
-                        
-                        response_data = {
-                            'response': threshold_proposal + threshold_summary,
-                            'threshold_exceeded': True,
-                            'input_locked': True,
-                            'proposal_status': 'REJECTED',
-                            'rejection_reason': 'Threshold exceed concerns'
-                        }
-                        deal_state = {"user_id": deal_state["user_id"], "requirements": [], "status": "threshold_exceeded", "estimated_price": None, "estimated_timeline": None}
-                        print(f"REJECTED proposal generated (Threshold exceeded >= ${THRESHOLD_VALUE}). Deal state: {deal_state}")
-                        log_chat_message(deal_state["user_id"], user_message, response_data['response'])
-                        return jsonify(response_data)
-                    
-                except ValueError as e:
-                    print(f"Price parsing error: {e}")
-                    # Continue even if price parsing fails
-            
-            # If price is below threshold, proceed to agreement phase
-            if "agree" not in response.lower() and "escalated" not in response.lower() and "threshold" not in response.lower():
-                response += "\n\nDo you agree with this estimate?"
-                response_data = {
-                    'response': response,
-                    'requires_agreement': True
-                }
-            else:
-                response_data = {
-                    'response': response,
-                    'input_locked': False
-                }
-            log_chat_message(deal_state["user_id"], user_message, response_data['response'])
-            return jsonify(response_data)
-        
         # Handle special cases (e.g., cancellation)
         if any(word in user_message.lower() for word in ["not interested", "no thanks", "later", "not now", "cancel"]):
             response_data = {
@@ -592,19 +415,32 @@ Thank you for your interest in ColPR Software Consultants' premium services!
                 'escalation': True,
                 'input_locked': True
             }
-            deal_state = {"user_id": deal_state["user_id"], "requirements": [], "status": "escalated", "estimated_price": None, "estimated_timeline": None}
+            deal_state = {"user_id": deal_state["user_id"], "requirements": [], "status": "escalated", "estimated_price": None, "estimated_timeline": None, "service_category": None, "requirements_complete": False}
             print(f"Escalation triggered by user cancellation. Deal state: {deal_state}")
             log_chat_message(deal_state["user_id"], user_message, response_data['response'])
             return jsonify(response_data)
+        
+        # Store requirements if collecting and message is substantial
+        if deal_state["status"] == "collecting" and len(user_message.split()) > 2:
+            deal_state["requirements"].append(user_message)
+            print(f"Stored requirement: {user_message}. Current requirements: {deal_state['requirements']}")
         
         # Normal conversation flow - continue collecting requirements
         retrieved = retrieve_top_k(user_message, index, chunks, embed_model, k=TOP_K)
         messages = build_messages(retrieved, user_message, deal_state, deal_state["requirements"])
         response = call_deepseek_chat(messages)
         
+        # Add completion button if requirements exist and not already complete
+        show_completion_button = (
+            deal_state["requirements"] and 
+            not deal_state["requirements_complete"] and 
+            deal_state["status"] == "collecting"
+        )
+        
         response_data = {
             'response': response,
-            'input_locked': False
+            'input_locked': False,
+            'show_completion_button': show_completion_button
         }
         log_chat_message(deal_state["user_id"], user_message, response_data['response'])
         return jsonify(response_data)
@@ -629,7 +465,9 @@ def reset_chat():
         "requirements": [],
         "status": "collecting",
         "estimated_price": None,
-        "estimated_timeline": None
+        "estimated_timeline": None,
+        "service_category": None,
+        "requirements_complete": False
     }
     return jsonify({'status': 'Chat reset successfully'})
 
@@ -637,6 +475,194 @@ def reset_chat():
 def get_quick_answers():
     """Get available quick answers"""
     return jsonify(SCRIPTED_ANSWERS)
+
+@app.route('/complete-requirements', methods=['POST'])
+def complete_requirements():
+    """Handle requirement completion and generate estimate"""
+    global deal_state
+    
+    try:
+        if not deal_state["requirements"]:
+            return jsonify({
+                'error': 'No requirements gathered yet. Please provide your project requirements first.',
+                'input_locked': False
+            }), 400
+        
+        # Mark requirements as complete
+        deal_state["requirements_complete"] = True
+        
+        # Generate estimate from AI
+        retrieved = retrieve_top_k("pricing estimate", index, chunks, embed_model, k=TOP_K)
+        messages = build_messages(
+            retrieved,
+            f"Based on these complete requirements: {deal_state['requirements']}, provide a detailed estimate with budget and timeline in the format 'Budget: $X–$Y, Timeline: Z–W'. Identify the service category and provide accurate pricing.",
+            deal_state,
+            deal_state["requirements"]
+        )
+        response = call_deepseek_chat(messages)
+        
+        import re
+        price_match = re.search(r'Budget: \$([\d,k]+)–\$([\d,k]+)', response)
+        timeline_match = re.search(r'Timeline: ([\d–\w\s]+)', response)
+        
+        if price_match and timeline_match:
+            # Convert price to numeric for threshold check
+            try:
+                lower_price_str = price_match.group(1).replace(',', '').replace('k', '000')
+                lower_price = int(lower_price_str)
+                deal_state["estimated_price"] = f"${price_match.group(1)}–${price_match.group(2)}"
+                deal_state["estimated_timeline"] = timeline_match.group(1)
+                
+                # Log the completion message
+                log_chat_message(deal_state["user_id"], "Requirements completed - ready for estimate")
+                
+                # THRESHOLD CHECK - If price exceeds $50,000, auto-escalate
+                if lower_price >= THRESHOLD_VALUE:
+                    # Generate ESCALATION proposal
+                    requirements_text = "\n".join([f"• {req}" for req in deal_state["requirements"]])
+                    
+                    escalation_proposal = f"""
+🚫 **ESCALATION PROPOSAL - THRESHOLD EXCEEDED**
+
+**Project Requirements:**
+{requirements_text}
+
+**Estimated Budget:** {deal_state['estimated_price']}
+**Estimated Timeline:** {deal_state['estimated_timeline']}
+
+**Escalation Reason:** Project budget exceeds our $50,000 automated processing threshold.
+
+**Next Steps:**
+- Your high-value project has been escalated to our specialized sales team
+- Our enterprise specialists will contact you within 24 hours
+- They will discuss customized solutions and flexible pricing options
+- You'll receive personalized attention for your premium project requirements
+
+Thank you for your interest in ColPR Software Consultants' premium services!
+                    """
+                    
+                    # Store ESCALATION proposal in database
+                    store_proposal(
+                        user_id=deal_state["user_id"],
+                        proposal_type='ESCALATED',
+                        requirements=requirements_text,
+                        estimated_price=deal_state['estimated_price'],
+                        estimated_timeline=deal_state['estimated_timeline'],
+                        proposal_content=escalation_proposal,
+                        rejection_reason='Threshold exceed concerns'
+                    )
+                    
+                    escalation_summary = "\n\n📞 **ESCALATION NOTICE**\n\nThank you for showing your interest! Our sales team will contact you within 24 hours to discuss your high-value project requirements. Goodbye!"
+                    
+                    response_data = {
+                        'response': escalation_proposal + escalation_summary,
+                        'threshold_exceeded': True,
+                        'input_locked': True,
+                        'proposal_status': 'ESCALATED',
+                        'rejection_reason': 'Threshold exceed concerns'
+                    }
+                    deal_state = {"user_id": deal_state["user_id"], "requirements": [], "status": "threshold_exceeded", "estimated_price": None, "estimated_timeline": None, "service_category": None, "requirements_complete": False}
+                    log_chat_message(deal_state["user_id"], "Requirements completed - ready for estimate", response_data['response'])
+                    return jsonify(response_data)
+                
+            except ValueError as e:
+                print(f"Price parsing error: {e}")
+        
+        # If price is below threshold, proceed to agreement phase
+        response += "\n\nDo you agree with this estimate?"
+        response_data = {
+            'response': response,
+            'requires_agreement': True,
+            'input_locked': False
+        }
+        log_chat_message(deal_state["user_id"], "Requirements completed - ready for estimate", response_data['response'])
+        return jsonify(response_data)
+        
+    except Exception as e:
+        print(f"Error in complete_requirements endpoint: {e}")
+        return jsonify({
+            'error': 'Error processing requirements completion. Please try again.',
+            'input_locked': False
+        }), 500
+
+@app.route('/disagreement-reason', methods=['POST'])
+def handle_disagreement_reason():
+    """Handle disagreement reason selection"""
+    global deal_state
+    
+    try:
+        data = request.get_json()
+        reason = data.get('reason', '').strip()
+        
+        if not reason:
+            return jsonify({'error': 'Reason is required'}), 400
+        
+        # Log the reason
+        log_chat_message(deal_state["user_id"], f"Disagreement reason: {reason}")
+        
+        if reason.lower() in ['budget', 'budget issue', '1']:
+            # Budget issue - generate REJECTED proposal
+            retrieved = retrieve_top_k("professional proposal", index, chunks, embed_model, k=TOP_K)
+            messages = build_messages(
+                retrieved,
+                f"Generate a professional proposal with heading 'REJECTED PROPOSAL'. Include gathered requirements and use the EXACT locked estimate: Price Range: {deal_state['estimated_price']}, Timeline: {deal_state['estimated_timeline']}. Do NOT modify the price or timeline. Mark this as rejected due to budget concerns.",
+                deal_state,
+                deal_state["requirements"]
+            )
+            answer = call_deepseek_chat(messages)
+            
+            # Store REJECTED proposal in database with full content
+            requirements_text = "\n".join(deal_state["requirements"])
+            store_proposal(
+                user_id=deal_state["user_id"],
+                proposal_type='REJECTED',
+                requirements=requirements_text,
+                estimated_price=deal_state['estimated_price'],
+                estimated_timeline=deal_state['estimated_timeline'],
+                proposal_content=answer,
+                rejection_reason='Budget concerns'
+            )
+            
+            # Add REJECTED proposal summary
+            rejected_summary = "\n\n❌ **REJECTED PROPOSAL SUMMARY**\n\nOur Sales Team will contact you within 24 hours to discuss flexible options. Goodbye!"
+            response_data = {
+                'response': answer + rejected_summary,
+                'agreement_complete': True,
+                'input_locked': True,
+                'proposal_status': 'REJECTED',
+                'rejection_reason': 'Budget concerns'
+            }
+            deal_state = {"user_id": deal_state["user_id"], "requirements": [], "status": "completed", "estimated_price": None, "estimated_timeline": None, "service_category": None, "requirements_complete": False}
+            log_chat_message(deal_state["user_id"], f"Disagreement reason: {reason}", response_data['response'])
+            return jsonify(response_data)
+        
+        elif reason.lower() in ['requirements', 'update requirements', '2']:
+            # Update requirements - continue collection
+            response_data = {
+                'response': "Thank you for clarifying. Please provide the updated or additional requirements for your project, and I'll revise the estimate accordingly.",
+                'requires_reason': False,
+                'continue_requirements': True,
+                'input_locked': False
+            }
+            deal_state["status"] = "collecting"
+            deal_state["requirements_complete"] = False
+            deal_state["estimated_price"] = None
+            deal_state["estimated_timeline"] = None
+            log_chat_message(deal_state["user_id"], f"Disagreement reason: {reason}", response_data['response'])
+            return jsonify(response_data)
+        
+        else:
+            return jsonify({
+                'error': 'Invalid reason. Please select either Budget issue or Update requirements.',
+                'input_locked': False
+            }), 400
+            
+    except Exception as e:
+        print(f"Error in disagreement_reason endpoint: {e}")
+        return jsonify({
+            'error': 'Error processing disagreement reason. Please try again.',
+            'input_locked': False
+        }), 500
 
 def initialize_ai():
     """Initialize AI components (embedding model and FAISS index)"""
