@@ -21,7 +21,7 @@ EMBED_MODEL_NAME = "all-MiniLM-L6-v2"
 CHUNK_SIZE = 800
 TOP_K = 4
 TXT_FILE_PATH = "colprsc.txt"
-THRESHOLD_VALUE = 50000  # New threshold value
+THRESHOLD_VALUE = 50000  # $50,000 threshold value
 
 # Initialize Flask app
 app = Flask(__name__)
@@ -172,6 +172,7 @@ Great! Let's gather your project requirements step by step.
 
 **What would you like to start with?**"""
 }
+
 # -------- AI FUNCTIONS --------
 def load_and_chunk(txt_path, chunk_size=CHUNK_SIZE):
     """Load text file and split into chunks"""
