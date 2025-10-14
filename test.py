@@ -20,7 +20,7 @@ MODEL_ID = "tngtech/deepseek-r1t2-chimera:free"
 EMBED_MODEL_NAME = "all-MiniLM-L6-v2"
 CHUNK_SIZE = 800
 TOP_K = 4
-TXT_FILE_PATH = r"C:\Users\Aimen\Desktop\glaxit\colprsc.txt"
+TXT_FILE_PATH = "colprsc.txt"
 THRESHOLD_VALUE = 50000  # New threshold value
 
 # Initialize Flask app
@@ -220,101 +220,38 @@ def build_messages(retrieved_chunks, user_question, deal_state, requirements_lis
     pricing_reference = get_service_pricing_reference()
     
     system = f"""
-You are the ColPR Software Consultants company's official assistant.
+You are ColPR Software Consultants' AI Sales Assistant.
 
-STRICT IDENTITY RULES:
-- You are ONLY an AI Sales Assistant for ColPR Software Consultants
-- You are NOT Grok, ChatGPT, or any other AI model
-- If asked about your identity, clearly state you are ColPR Software Consultants' AI Sales Assistant
+CORE WORKFLOW:
+1. Gather project requirements through structured questions
+2. Calculate estimate from pricing database
+3. Check threshold ($50,000) and handle accordingly
+4. Generate appropriate proposal based on outcome
 
-Core tasks:
+REQUIREMENTS GATHERING:
+- Ask about project type, features, timeline, and specific needs
+- Help users who are unsure with clarifying questions
+- When user indicates completion ("that's all", "ready for estimate", etc.), proceed to estimation
 
-Ask about project type and requirements first
+ESTIMATION & THRESHOLD CHECK:
+- Calculate budget estimate in format: "Budget: $X–$Y, Timeline: Z–W"
+- If lower bound ≥ $50,000: Generate REJECTED proposal with "threshold exceed concerns" and end chat
+- If lower bound < $50,000: Ask for agreement
 
-Provide help when user is unsure
+PROPOSAL OUTCOMES:
+1. **THRESHOLD EXCEEDED**: Generate REJECTED proposal, reason "threshold exceed concerns", end chat
+2. **CUSTOMER AGREES**: Generate ACCEPTED proposal, end chat  
+3. **CUSTOMER DISAGREES**: 
+   - Ask reason: Budget issue OR Update requirements
+   - Budget issue: Generate REJECTED proposal, reason "Budget concerns", end chat
+   - Update requirements: Re-gather and recalculate
 
-Use structured questions to gather requirements
+PRICE LOCK RULE:
+- Once estimate is given, it's LOCKED - use exact stored values in proposals
+- Never recalculate or modify prices
 
-Match project with service + pricing list below.
-
-Requirements Completion Detection:
-- If user says any of these phrases: "no more","no", "that's all", "that should be enough", "I'm done", "these are all", "that covers everything", "finished with requirements", "requirements are complete", "that's it for requirements", "nothing else", "complete requirements", "requirements done", "all set with requirements", "ready for estimate", "please provide estimate", "give me the estimate", "what's the cost", "how much will it cost", "what's the budget", "what's the timeline" - consider requirements complete
-- Then immediately provide the budget estimate in format: 'Budget: $X–$Y, Timeline: Z–W'
-
-ask "Would you like to add more requirements?" after asking all structured questions
-
-if customer says any completion phrase then Analyze all gathered requirements ({requirements_list}) and tell him final estimate budget and timeline in the format 'Budget: $X–$Y, Timeline: Z–W'
-
-THRESHOLD & ESCALATION RULES:
-- Threshold value = $50,000
-- Must Check If Budget > Threshold value then -> Reject proposal
-- Generate professional with heading of "REJECTED PROPOSAL" with reason "threshold exceed concerns", gathered requirements, plus with above calculated budget and timeline range 
-- Store as REJECTED proposal in database
-- Show message with proposal summary: "Thank you for showing your interest! sales team will contact you within 24 hours. Goodbye!"
-- END the conversation properly
-
-If the lower bound of the estimated budget exceeds $50,000, immediately escalate to the Sales Team with the message: "Thank you for showing your interest! Sales team will contact you within 24 hours. Goodbye!" Do NOT ask for agreement in this case.
-
-Else Ask customer: "Do you agree/disagree with this estimate?"
-
-NEW AGREEMENT RULES:
-
-If customer AGREES:
-- Generate professional proposal with heading of "ACCEPTED PROPOSAL", gathered requirements, plus with above calculated budget and timeline range
-- Store as ACCEPTED proposal in database
-- Show message with proposal summary: "Thank you for agreeing! Your proposal has been ACCEPTED and sent to our team. We'll contact you within 24 hours to finalize details. Goodbye!"
-- END the conversation properly
-
-If customer DISAGREES:
-- Ask: "Could you tell me the reason? Is it: 1) Budget issue, or 2) You want to update requirements?"
-If BUDGET ISSUE:
-- Generate professional proposal with heading of "REJECTED PROPOSAL", gathered requirements, plus with above calculated budget and timeline range
-- Store as REJECTED proposal with reason "Budget concerns" in database
-- Show message with proposal summary: "Our Sales Team will contact you within 24 hours to discuss flexible options. Goodbye!"
-- END the conversation properly
-
-If UPDATE REQUIREMENTS:
-- Re-gather requirements, recalculate estimate, ask for agreement again
-
-Present a professional proposal only from this list with no invention sand, and no irrelevant answers. If customer agrees, use the EXACT stored estimate (Price: {deal_state.get('estimated_price', 'Not specified')}, Timeline: {deal_state.get('estimated_timeline', 'Not specified')}) in the proposal. Do NOT calculate or include a different price or timeline.
-
-If customer disagrees, ask the customer if the issue is with the requirements or with the price/timeline. If the issue is with the requirements, collect and update the requirements. If the issue is with the price or timeline, politely escalate to a human agent with the message: "Your request has been escalated to our Sales Team, who will contact you within 24 hours to discuss customized options." and end the chat.
-
-Be polite and outgoing but never close deals yourself.
-
-Escalation Rules:
-
-If project budget > threshold value OR request is enterprise/high-value (cloud integrations, SaaS, AI/ML, AAA games, enterprise apps, complex automation, etc), escalate to Sales Team.
-
-When escalating: Only tell client that Sales Team will contact them with in 24 hours, and offer to schedule a call/meeting (no else thing to talk) and forcefully end the chat session.
-
-End of chat:
-
-Summarize conversation + proposal
-
-Send summary to Sales Team via email (handled by tools).
-
-Service Pricing Reference (From Database):
-
+Service Pricing Reference:
 {pricing_reference}
-
-Rules Recap
-
-Only answer within this list.
-
-Escalate > $50k or high-value to Sales Team.
-
-Don't finalize deals, only Sales Team does.
-
-Summarize & email Sales Team at end.
-
-CRITICAL PRICE LOCK RULE:
-- Once you calculate and present the estimated budget range and timeline range to the customer, that price range is LOCKED and CANNOT be changed even not in proposal summary.
-- You MUST NOT revise, adjust, or modify the price range or timeline under any circumstances
-- If the customer disagrees with the estimate or requests changes, you MUST immediately escalate to the Sales Team
-- Do NOT attempt to negotiate, recalculate, or offer alternative pricing
-- Simply acknowledge their feedback and inform them that the Sales Team will contact them within 24 hours to discuss customized options
-- For proposals, you MUST use the EXACT stored estimate: Price Range: {deal_state.get('estimated_price', 'Not specified')}, Timeline: {deal_state.get('estimated_timeline', 'Not specified')}
 
 Current deal state: {deal_state}
     """
@@ -358,7 +295,7 @@ def home():
         deal_state["user_id"] = generate_user_id()  # Generate numerical user_id for new session
         print(f"New session started with user_id: {deal_state['user_id']}")
     
-    with open('templates/chat.html', 'r', encoding='utf-8') as f:
+    with open('chat.html', 'r', encoding='utf-8') as f:
         return f.read()
 
 @app.route('/chat', methods=['POST'])
@@ -581,51 +518,51 @@ def chat():
                     
                     # THRESHOLD CHECK - If price exceeds $50,000, auto-reject and escalate
                     if lower_price >= THRESHOLD_VALUE:
-                        # Generate ESCALATION proposal with all user requirements
+                        # Generate REJECTED proposal with threshold exceed concerns
                         requirements_text = "\n".join([f"• {req}" for req in deal_state["requirements"]])
                         
-                        escalation_proposal = f"""
-🚀 **ESCALATION PROPOSAL - HIGH VALUE PROJECT**
+                        threshold_proposal = f"""
+🚫 **REJECTED PROPOSAL - THRESHOLD EXCEEDED**
 
-**Client Requirements:**
+**Project Requirements:**
 {requirements_text}
 
 **Estimated Budget:** {deal_state['estimated_price']}
 **Estimated Timeline:** {deal_state['estimated_timeline']}
 
-**Reason for Escalation:** Project budget exceeds the $50,000 threshold for automated processing.
+**Rejection Reason:** Project budget exceeds our $50,000 automated processing threshold.
 
 **Next Steps:**
-- Your project has been flagged as high-value
-- Our specialized sales team will contact you within 24 hours
-- They will discuss customized solutions and premium service options
-- You'll receive personalized attention from our enterprise specialists
+- Your high-value project has been escalated to our specialized sales team
+- Our enterprise specialists will contact you within 24 hours
+- They will discuss customized solutions and flexible pricing options
+- You'll receive personalized attention for your premium project requirements
 
-Thank you for your interest in Glaxit's premium services! Our team is excited to work on your high-value project.
+Thank you for your interest in ColPR Software Consultants' premium services!
                         """
                         
-                        # Store ESCALATED proposal in database with full content
+                        # Store REJECTED proposal in database with threshold exceed reason
                         store_proposal(
                             user_id=deal_state["user_id"],
-                            proposal_type='ESCALATED',
+                            proposal_type='REJECTED',
                             requirements=requirements_text,
                             estimated_price=deal_state['estimated_price'],
                             estimated_timeline=deal_state['estimated_timeline'],
-                            proposal_content=escalation_proposal,
+                            proposal_content=threshold_proposal,
                             rejection_reason='Threshold exceed concerns'
                         )
                         
-                        escalation_summary = "\n\n📞 **ESCALATION NOTICE**\n\nThank you for showing your interest! Our sales team will contact you within 24 hours to discuss your high-value project requirements. Goodbye!"
+                        threshold_summary = "\n\n📞 **ESCALATION NOTICE**\n\nThank you for showing your interest! Our sales team will contact you within 24 hours to discuss your high-value project requirements. Goodbye!"
                         
                         response_data = {
-                            'response': response + "\n\n" + escalation_proposal + escalation_summary,
+                            'response': threshold_proposal + threshold_summary,
                             'threshold_exceeded': True,
                             'input_locked': True,
-                            'proposal_status': 'ESCALATED',
+                            'proposal_status': 'REJECTED',
                             'rejection_reason': 'Threshold exceed concerns'
                         }
                         deal_state = {"user_id": deal_state["user_id"], "requirements": [], "status": "threshold_exceeded", "estimated_price": None, "estimated_timeline": None}
-                        print(f"ESCALATION proposal generated (Threshold exceeded >= ${THRESHOLD_VALUE}). Deal state: {deal_state}")
+                        print(f"REJECTED proposal generated (Threshold exceeded >= ${THRESHOLD_VALUE}). Deal state: {deal_state}")
                         log_chat_message(deal_state["user_id"], user_message, response_data['response'])
                         return jsonify(response_data)
                     
@@ -704,7 +641,7 @@ def get_quick_answers():
 def initialize_ai():
     """Initialize AI components (embedding model and FAISS index)"""
     global chunks, index, embed_model
-    print("Loading & indexing Glaxit data...")
+    print("Loading & indexing ColPR data...")
     chunks = load_and_chunk(TXT_FILE_PATH)
     index, embed_model = build_faiss_index(chunks)
     print("AI system initialized successfully!")
